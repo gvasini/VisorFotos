@@ -272,6 +272,11 @@ class Visor(QWidget):
             # Actualizar EXIF
             actualizar_exif(sel, fecha_final)
 
+            # Actualizar fecha de modificación (mtime)
+            ts = fecha_final.timestamp()
+            os.utime(sel, (ts, ts))
+            
+
             # Mover archivo
             name = Path(sel).name
             dest = Path(self.destino) / name
