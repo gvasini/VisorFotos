@@ -1,0 +1,25 @@
+# --- GUI ---
+# pyqt5
+
+# --- Imagen y EXIF ---
+pillow
+exifread
+piexif
+
+# --- Utilidades ---
+tqdm
+watchdog
+python-dotenv
+requests
+
+# --- Logging y consola ---
+rich
+
+# --- Calidad de código ---
+black
+isort
+pylint
+mypy
+
+# --- Testing ---
+pytest

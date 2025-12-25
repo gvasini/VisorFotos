@@ -6,8 +6,9 @@ from datetime import datetime, timedelta
 
 import piexif
 from PyQt5.QtWidgets import (
-    QApplication, QWidget, QLabel, QPushButton, QFileDialog,
-    QGridLayout, QScrollArea, QVBoxLayout, QFrame, QInputDialog
+    QMainWindow, QApplication, QWidget, QLabel, QFileDialog,
+    QGridLayout, QScrollArea, QVBoxLayout, QFrame, QInputDialog,
+    QAction, QMessageBox
 )
 from PyQt5.QtGui import QPixmap
 from PyQt5.QtCore import Qt, QThread, pyqtSignal
@@ -56,17 +57,13 @@ def is_image(path):
 # ---------------------------------------------------------
 
 def actualizar_exif(path, fecha_dt):
-    """
-    fecha_dt es un datetime con la hora ya ajustada.
-    """
     fecha_str = fecha_dt.strftime("%Y:%m:%d %H:%M:%S")
 
     try:
         exif_dict = piexif.load(path)
     except:
-        return  # si falla, no interrumpimos el flujo
+        return
 
-    # Campos EXIF típicos
     campos_exif = {
         "DateTimeOriginal": piexif.ExifIFD.DateTimeOriginal,
         "DateTimeDigitized": piexif.ExifIFD.DateTimeDigitized,
@@ -75,10 +72,8 @@ def actualizar_exif(path, fecha_dt):
     for campo, tag in campos_exif.items():
         exif_dict["Exif"][tag] = fecha_str.encode()
 
-    # Campos en 0th IFD
     exif_dict["0th"][piexif.ImageIFD.DateTime] = fecha_str.encode()
 
-    # Guardar cambios
     try:
         exif_bytes = piexif.dump(exif_dict)
         piexif.insert(exif_bytes, path)
@@ -107,7 +102,7 @@ class ThumbnailWorker(QThread):
                 self.msleep(50)
             pix = QPixmap(f)
             if not pix.isNull():
-                thumb = pix.scaled(200, 200, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+                thumb = pix.scaled(150, 150, Qt.KeepAspectRatio, Qt.SmoothTransformation)
                 self.thumbnail_ready.emit(f, thumb)
 
 
@@ -115,11 +110,11 @@ class ThumbnailWorker(QThread):
 #   WIDGET PRINCIPAL
 # ---------------------------------------------------------
 
-class Visor(QWidget):
+class Visor(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("Visor de Fotos PyQt")
-        self.resize(900, 700)
+        self.resize(1600, 950)
 
         ensure_config_dir()
 
@@ -145,31 +140,58 @@ class Visor(QWidget):
         return None
 
     def init_ui(self):
-        layout = QVBoxLayout(self)
-
-        self.btn_origen = QPushButton("Elegir carpeta origen")
-        self.btn_origen.clicked.connect(self.choose_origen)
-
-        self.btn_destino = QPushButton("Elegir carpeta destino")
-        self.btn_destino.clicked.connect(self.choose_destino)
-
-        self.btn_procesar = QPushButton("Procesar selección")
-        self.btn_procesar.clicked.connect(self.process_selection)
-        self.btn_procesar.setEnabled(False)
-
-        layout.addWidget(self.btn_origen)
-        layout.addWidget(self.btn_destino)
-        layout.addWidget(self.btn_procesar)
-
+        # ----- CONFIGURAR WIDGET CENTRAL -----
+        central = QWidget()
+        self.setCentralWidget(central)
+        layout = QVBoxLayout(central)
+    
+        # ----- BARRA DE MENÚ -----
+        menubar = self.menuBar()
+    
+        # --- Menú Archivo ---
+        menu_archivo = menubar.addMenu("Archivo")
+    
+        act_origen = QAction("Elegir carpeta origen", self)
+        act_origen.triggered.connect(self.choose_origen)
+        menu_archivo.addAction(act_origen)
+    
+        act_destino = QAction("Elegir carpeta destino", self)
+        act_destino.triggered.connect(self.choose_destino)
+        menu_archivo.addAction(act_destino)
+    
+        menu_archivo.addSeparator()
+    
+        act_salir = QAction("Salir", self)
+        act_salir.triggered.connect(self.close)
+        menu_archivo.addAction(act_salir)
+    
+        # --- Menú Procesar ---
+        menu_procesar = menubar.addMenu("Procesar")
+    
+        act_eliminar = QAction("Eliminar fotos", self)
+        act_eliminar.triggered.connect(self.delete_photos)
+        act_eliminar.setShortcut(Qt.Key_Delete)
+        menu_procesar.addAction(act_eliminar)
+    
+        act_procesar = QAction("Procesar selección", self)
+        act_procesar.triggered.connect(self.process_selection)
+        menu_procesar.addAction(act_procesar)
+    
+        # ----- ÁREA DE SCROLL PARA MINIATURAS -----
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
-
+    
         self.container = QWidget()
         self.grid = QGridLayout(self.container)
         self.grid.setSpacing(10)
-
+    
         self.scroll.setWidget(self.container)
         layout.addWidget(self.scroll)
+    
+
+    # ---------------------------------------------------------
+    #   ELECCIÓN DE CARPETAS
+    # ---------------------------------------------------------
 
     def choose_origen(self):
         folder = QFileDialog.getExistingDirectory(self, "Carpeta origen")
@@ -186,6 +208,11 @@ class Visor(QWidget):
             self.cfg["destino"] = folder
             save_json(CONFIG_FILE, self.cfg)
 
+
+    # ---------------------------------------------------------
+    #   CARGA DE CARPETA
+    # ---------------------------------------------------------
+
     def load_folder(self, folder):
         self.clear_state()
         files = [
@@ -201,13 +228,20 @@ class Visor(QWidget):
         self.selected = []
         self.focus = None
         self.thumbs = {}
+
         if self.worker:
             self.worker.cancelled = True
+            self.worker.wait()
+
         for i in reversed(range(self.grid.count())):
             w = self.grid.itemAt(i).widget()
             if w:
                 w.deleteLater()
-        self.btn_procesar.setEnabled(False)
+
+
+    # ---------------------------------------------------------
+    #   MINIATURAS
+    # ---------------------------------------------------------
 
     def start_thumbnail_worker(self, files):
         self.worker = ThumbnailWorker(files)
@@ -215,16 +249,27 @@ class Visor(QWidget):
         self.worker.start()
 
     def add_thumbnail(self, path, pix):
-        row = len(self.thumbs) // 4
-        col = len(self.thumbs) % 4
+        thumb_width = 200  + 10  # ancho + margen
+        available_width = self.scroll.viewport().width()
+        cols = max(1, available_width // thumb_width)
+
+        index = len(self.thumbs)
+        row = index // cols
+        col = index % cols
+
         lbl = QLabel()
         lbl.setPixmap(pix)
         lbl.setFrameStyle(QFrame.Panel | QFrame.Raised)
         lbl.setLineWidth(2)
         lbl.mousePressEvent = lambda e, p=path: self.toggle_select(p)
+
         self.grid.addWidget(lbl, row, col)
         self.thumbs[path] = lbl
-        self.btn_procesar.setEnabled(True)
+
+
+    # ---------------------------------------------------------
+    #   SELECCIÓN
+    # ---------------------------------------------------------
 
     def toggle_select(self, path):
         if path in self.selected:
@@ -233,6 +278,9 @@ class Visor(QWidget):
         else:
             self.selected.append(path)
             self.thumbs[path].setStyleSheet("border: 3px solid yellow")
+    # ---------------------------------------------------------
+    #   PROCESAR SELECCIÓN
+    # ---------------------------------------------------------
 
     def process_selection(self):
         if not self.destino or not self.selected:
@@ -260,6 +308,7 @@ class Visor(QWidget):
         orden_visual = list(self.thumbs.keys())
         seleccion_ordenada = [p for p in orden_visual if p in self.selected]
 
+        # Pausar worker
         if self.worker:
             self.worker.paused = True
 
@@ -275,7 +324,6 @@ class Visor(QWidget):
             # Actualizar fecha de modificación (mtime)
             ts = fecha_final.timestamp()
             os.utime(sel, (ts, ts))
-            
 
             # Mover archivo
             name = Path(sel).name
@@ -320,8 +368,47 @@ class Visor(QWidget):
         else:
             self.focus = None
 
+        # Reanudar worker
         if self.worker:
             self.worker.paused = False
+
+    #--------------------------------------------------------
+    # Eliminar Fotos
+    #--------------------------------------------------------
+    
+    def delete_photos(self):
+        if not self.selected:
+            return
+    
+        cantidad = len(self.selected)
+    
+        # Mensaje de confirmación
+        msg = QMessageBox(self)
+        msg.setIcon(QMessageBox.Warning)
+        msg.setWindowTitle("Eliminar fotos")
+        msg.setText(f"¿Deseas eliminar {cantidad} foto(s) seleccionada(s)?")
+        msg.setStandardButtons(QMessageBox.Yes | QMessageBox.No)
+        respuesta = msg.exec_()
+    
+        if respuesta != QMessageBox.Yes:
+            return  # cancelar → no hacer nada
+    
+        # Eliminar archivos y miniaturas
+        for path in list(self.selected):
+            try:
+                os.remove(path)
+            except:
+                pass
+    
+            if path in self.thumbs:
+                self.thumbs[path].deleteLater()
+                del self.thumbs[path]
+    
+        # Limpiar selección
+        self.selected = []
+        self.focus = None
+    
+
 
 
 # ---------------------------------------------------------

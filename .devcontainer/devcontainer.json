@@ -1,0 +1,39 @@
+{
+  "name": "VisorFotos",
+  "build": {
+    "dockerfile": "Dockerfile"
+  },
+  "features": {
+    "ghcr.io/devcontainers/features/common-utils:2": {
+      "username": "devuser",
+      "userUid": 1000,
+      "userGid": 1000
+    }
+  },
+  "remoteUser": "devuser",
+  "containerEnv": {
+    "DISPLAY": "${localEnv:DISPLAY}"
+  },
+  "mounts": [
+    "source=/tmp/.X11-unix,target=/tmp/.X11-unix,type=bind",
+    "type=bind,source=/home/usuario/Pictures,target=/home/devuser/Pictures",
+    "type=bind,source=/home/usuario/Downloads,target=/home/devuser/Downloads",
+    "type=bind,source=/home/usuario/Documents,target=/home/devuser/Documents",
+    "type=bind,source=/home/usuario/Desktop,target=/home/devuser/Desktop",
+    "type=bind,source=/mnt/diskaux,target=/home/devuser/DiskAux"
+  ],
+  "runArgs": [
+    "--device=/dev/dri"
+  ],
+  "initializeCommand": "if [ \"$(uname)\" = \"Linux\" ]; then xhost +local:devuser || true; fi",
+  "postCreateCommand": "./.devcontainer/setup.sh",
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "ms-python.python",
+        "ms-python.vscode-pylance",
+        "ms-vscode-remote.remote-containers"
+      ]
+    }
+  }
+}

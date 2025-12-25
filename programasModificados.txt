@@ -1,0 +1,387 @@
+===============================================
+src/ui/main_windows.py
+-----------------------------------------------
+
+import os
+from pathlib import Path
+from datetime import datetime, timedelta
+
+from PyQt5.QtWidgets import (
+    QMainWindow, QWidget, QLabel, QFileDialog, QGridLayout,
+    QScrollArea, QVBoxLayout, QFrame, QMessageBox
+)
+from PyQt5.QtGui import QPixmap
+from PyQt5.QtCore import Qt
+
+# --- Módulos del proyecto ---
+from src.core.config import (
+    ensure_config_dir, load_json, save_json,
+    CONFIG_FILE, FECHAS_MEM_FILE
+)
+from src.core.utils import is_image
+from src.core.exif_tools import actualizar_exif
+from src.core.thumbnails import ThumbnailWorker
+from src.core.file_ops import move_with_rename
+from src.ui.toolbar import create_toolbar
+from src.ui.dialogs import pedir_fecha
+from src.ui.styles import HIGHLIGHT_SELECTED, HIGHLIGHT_FOCUS
+
+
+class Visor(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("Visor de Fotos PyQt")
+        self.resize(1600, 950)
+
+        # Configuración
+        ensure_config_dir()
+        self.cfg = load_json(CONFIG_FILE, {"origen": None, "destino": None})
+        self.fechas_mem = load_json(FECHAS_MEM_FILE, {})
+
+        self.origen = self.validate_folder(self.cfg.get("origen"))
+        self.destino = self.validate_folder(self.cfg.get("destino"))
+
+        # Estado interno
+        self.selected = []
+        self.focus = None
+        self.thumbs = {}
+        self.worker = None
+
+        # Construcción UI
+        self.init_ui()
+
+        # Cargar carpeta inicial si existe
+        if self.origen:
+            self.load_folder(self.origen)
+
+    # ---------------------------------------------------------
+    #   VALIDACIÓN DE CARPETAS
+    # ---------------------------------------------------------
+
+    def validate_folder(self, path):
+        if path and os.path.isdir(path):
+            return path
+        return None
+
+    # ---------------------------------------------------------
+    #   UI PRINCIPAL
+    # ---------------------------------------------------------
+
+    def init_ui(self):
+        central = QWidget()
+        self.setCentralWidget(central)
+        layout = QVBoxLayout(central)
+
+        create_toolbar(self)
+        print("Toolbar creada")
+        
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+
+        self.container = QWidget()
+        self.grid = QGridLayout(self.container)
+        self.grid.setSpacing(10)
+
+        self.scroll.setWidget(self.container)
+        layout.addWidget(self.scroll)
+
+    # ---------------------------------------------------------
+    #   ELECCIÓN DE CARPETAS
+    # ---------------------------------------------------------
+
+    def choose_origen(self):
+        folder = QFileDialog.getExistingDirectory(self, "Carpeta origen")
+        if folder:
+            self.origen = folder
+            self.cfg["origen"] = folder
+            save_json(CONFIG_FILE, self.cfg)
+            self.load_folder(folder)
+
+    def choose_destino(self):
+        folder = QFileDialog.getExistingDirectory(self, "Carpeta destino")
+        if folder:
+            self.destino = folder
+            self.cfg["destino"] = folder
+            save_json(CONFIG_FILE, self.cfg)
+
+    # ---------------------------------------------------------
+    #   CARGA DE CARPETA
+    # ---------------------------------------------------------
+
+    def load_folder(self, folder):
+        self.clear_state()
+
+        files = [
+            str(Path(folder) / f)
+            for f in os.listdir(folder)
+            if is_image(str(Path(folder) / f))
+        ]
+
+        if not files:
+            return
+
+        self.start_thumbnail_worker(files)
+
+    def clear_state(self):
+        self.selected = []
+        self.focus = None
+        self.thumbs = {}
+
+        if self.worker:
+            self.worker.cancelled = True
+            self.worker.wait()
+
+        for i in reversed(range(self.grid.count())):
+            w = self.grid.itemAt(i).widget()
+            if w:
+                w.deleteLater()
+
+    # ---------------------------------------------------------
+    #   MINIATURAS
+    # ---------------------------------------------------------
+
+    def start_thumbnail_worker(self, files):
+        self.worker = ThumbnailWorker(files)
+        self.worker.thumbnail_ready.connect(self.add_thumbnail)
+        self.worker.start()
+
+    def add_thumbnail(self, path, pix):
+        thumb_width = 200 + 10
+        available_width = self.scroll.viewport().width()
+        cols = max(1, available_width // thumb_width)
+
+        index = len(self.thumbs)
+        row = index // cols
+        col = index % cols
+
+        lbl = QLabel()
+        lbl.setPixmap(pix)
+        lbl.setFrameStyle(QFrame.Panel | QFrame.Raised)
+        lbl.setLineWidth(2)
+        lbl.mousePressEvent = lambda e, p=path: self.toggle_select(p)
+
+        self.grid.addWidget(lbl, row, col)
+        self.thumbs[path] = lbl
+
+    # ---------------------------------------------------------
+    #   SELECCIÓN
+    # ---------------------------------------------------------
+
+    def toggle_select(self, path):
+        if path in self.selected:
+            self.selected.remove(path)
+            self.thumbs[path].setStyleSheet("")
+        else:
+            self.selected.append(path)
+            self.thumbs[path].setStyleSheet(HIGHLIGHT_SELECTED)
+
+    # ---------------------------------------------------------
+    #   PROCESAR SELECCIÓN
+    # ---------------------------------------------------------
+
+    def process_selection(self):
+        if not self.destino or not self.selected:
+            return
+
+        fecha_str = pedir_fecha(self)
+        if not fecha_str:
+            return
+
+        base_dt = datetime.strptime(fecha_str, "%Y-%m-%d")
+        base_dt = base_dt.replace(hour=0, minute=0, second=0)
+
+        segundos_previos = self.fechas_mem.get(fecha_str, 0)
+
+        orden_visual = list(self.thumbs.keys())
+        seleccion_ordenada = [p for p in orden_visual if p in self.selected]
+
+        if self.worker:
+            self.worker.paused = True
+
+        last_index = -1
+        paths = orden_visual
+
+        for i, sel in enumerate(seleccion_ordenada):
+            fecha_final = base_dt + timedelta(seconds=segundos_previos + i * 10)
+
+            actualizar_exif(sel, fecha_final)
+
+            ts = fecha_final.timestamp()
+            os.utime(sel, (ts, ts))
+
+            new_path = move_with_rename(sel, self.destino)
+
+            if sel in self.thumbs:
+                self.thumbs[sel].deleteLater()
+                idx = paths.index(sel)
+                last_index = max(last_index, idx)
+                del self.thumbs[sel]
+
+        segundos_previos += len(seleccion_ordenada) * 10
+        self.fechas_mem[fecha_str] = segundos_previos
+        save_json(FECHAS_MEM_FILE, self.fechas_mem)
+
+        remaining = list(self.thumbs.keys())
+        remaining.sort(key=lambda p: paths.index(p))
+
+        next_focus = None
+        for p in remaining:
+            if paths.index(p) > last_index:
+                next_focus = p
+                break
+
+        self.selected = []
+        if next_focus:
+            self.focus = next_focus
+            self.thumbs[next_focus].setStyleSheet(HIGHLIGHT_FOCUS)
+        else:
+            self.focus = None
+
+        if self.worker:
+            self.worker.paused = False
+
+    # ---------------------------------------------------------
+    #   ELIMINAR FOTOS
+    # ---------------------------------------------------------
+
+    def delete_photos(self):
+        if not self.selected:
+            return
+
+        cantidad = len(self.selected)
+
+        msg = QMessageBox(self)
+        msg.setIcon(QMessageBox.Warning)
+        msg.setWindowTitle("Eliminar fotos")
+        msg.setText(f"¿Deseas eliminar {cantidad} foto(s) seleccionada(s)?")
+        msg.setStandardButtons(QMessageBox.Yes | QMessageBox.No)
+        respuesta = msg.exec_()
+
+        if respuesta != QMessageBox.Yes:
+            return
+
+        for path in list(self.selected):
+            try:
+                os.remove(path)
+            except:
+                pass
+
+            if path in self.thumbs:
+                self.thumbs[path].deleteLater()
+                del self.thumbs[path]
+
+        self.selected = []
+        self.focus = None
+
+        
+
+===============================================
+Programa main.py
+----------------------------------------------
+
+import sys
+import os
+
+# --- Asegurar que Python vea la carpeta src ---
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+SRC_DIR = os.path.join(BASE_DIR, "src")
+
+if SRC_DIR not in sys.path:
+    sys.path.insert(0, SRC_DIR)
+
+# --- Ahora sí podemos importar ---
+from PyQt5.QtWidgets import QApplication
+from src.ui.main_window import Visor
+
+if __name__ == "__main__":
+    app = QApplication(sys.argv)
+    visor = Visor()
+    visor.show()
+    sys.exit(app.exec_())
+
+    
+==============================================
+Programa file_ops.py
+---------------------------------------------
+
+import os
+from pathlib import Path
+
+def move_with_rename(src, dest_folder):
+    dest_folder = Path(dest_folder)
+    dest_folder.mkdir(parents=True, exist_ok=True)
+
+    base = Path(src).name
+    name, ext = os.path.splitext(base)
+
+    new_path = dest_folder / base
+    counter = 1
+
+    while new_path.exists():
+        new_path = dest_folder / f"{name}_{counter}{ext}"
+        counter += 1
+
+    os.rename(src, new_path)
+    return str(new_path)
+
+    
+==================================================
+Programa toolbar.py
+-------------------------------------------------
+
+from PyQt5.QtWidgets import QAction, QToolBar
+from PyQt5.QtGui import QIcon
+from PyQt5.QtCore import Qt
+
+
+def create_toolbar(parent):
+    toolbar = QToolBar("Barra principal")
+    toolbar.setMovable(False)
+
+    # Tamaño de iconos según el sistema
+    toolbar.setIconSize(parent.iconSize())
+
+    # Estilo Dolphin/Nautilus: texto debajo del icono
+    toolbar.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
+
+    parent.addToolBar(toolbar)
+
+    # --- Carpeta origen ---
+    act_origen = QAction(QIcon.fromTheme("folder-open"), "Origen", parent)
+    act_origen.triggered.connect(parent.choose_origen)
+    toolbar.addAction(act_origen)
+
+    # --- Carpeta destino ---
+    act_destino = QAction(QIcon.fromTheme("folder-download"), "Destino", parent)
+    act_destino.triggered.connect(parent.choose_destino)
+    toolbar.addAction(act_destino)
+
+    toolbar.addSeparator()
+
+    # --- Procesar selección ---
+    act_procesar = QAction(QIcon.fromTheme("document-save"), "Procesar", parent)
+    act_procesar.triggered.connect(parent.process_selection)
+    toolbar.addAction(act_procesar)
+
+    # --- Eliminar fotos ---
+    act_eliminar = QAction(QIcon.fromTheme("edit-delete"), "Eliminar", parent)
+    act_eliminar.triggered.connect(parent.delete_photos)
+    toolbar.addAction(act_eliminar)
+
+    toolbar.addSeparator()
+
+    # --- Refrescar ---
+    act_refrescar = QAction(QIcon.fromTheme("view-refresh"), "Refrescar", parent)
+    act_refrescar.triggered.connect(lambda: parent.load_folder(parent.origen))
+    toolbar.addAction(act_refrescar)
+
+    toolbar.addSeparator()
+
+    # --- Salir ---
+    act_salir = QAction(QIcon.fromTheme("application-exit"), "Salir", parent)
+    act_salir.triggered.connect(parent.close)
+    toolbar.addAction(act_salir)
+
+    return toolbar
+
+
