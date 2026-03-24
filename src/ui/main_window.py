@@ -2,12 +2,12 @@ import os
 from pathlib import Path
 from datetime import datetime, timedelta
 
-from PyQt5.QtWidgets import (
+from PySide6.QtWidgets import (
     QMainWindow, QWidget, QFileDialog, QVBoxLayout, QHBoxLayout,
     QMessageBox, QPushButton, QListView, QApplication
 )
-from PyQt5.QtGui import QIcon
-from PyQt5.QtCore import Qt
+from PySide6.QtGui import QIcon
+from PySide6.QtCore import Qt
 
 from src.core.config import (
     ensure_config_dir, load_json, save_json,
@@ -34,7 +34,7 @@ class Visor(QMainWindow):
         self.resize(w, h)
         self.setFixedSize(w, h)
 
-        self.setWindowTitle("Visor de Fotos PyQt")
+        self.setWindowTitle("Visor de Fotos PySide6")
 
         ensure_config_dir()
         self.cfg = load_json(CONFIG_FILE, {"origen": None, "destino": None})
@@ -108,11 +108,11 @@ class Visor(QMainWindow):
         # QListView sin temblor
         # ----------------------------------------------------
         self.view = QListView()
-        self.view.setViewMode(QListView.IconMode)
-        self.view.setResizeMode(QListView.Adjust)
+        self.view.setViewMode(QListView.ViewMode.IconMode)
+        self.view.setResizeMode(QListView.ResizeMode.Adjust)
         self.view.setSpacing(10)
-        self.view.setSelectionMode(QListView.ExtendedSelection)
-        self.view.setMovement(QListView.Static)
+        self.view.setSelectionMode(QListView.SelectionMode.ExtendedSelection)
+        self.view.setMovement(QListView.Movement.Static)
         self.view.setUniformItemSizes(True)
 
         layout.addWidget(self.view)
@@ -201,11 +201,15 @@ class Visor(QMainWindow):
         selected_paths = [self.model.paths[i.row()] for i in indexes]
 
         msg = QMessageBox(self)
-        msg.setIcon(QMessageBox.Warning)
+        msg.setIcon(QMessageBox.Icon.Warning)
         msg.setWindowTitle("Eliminar fotos")
         msg.setText(f"¿Deseas eliminar {len(selected_paths)} foto(s)?")
-        msg.setStandardButtons(QMessageBox.Yes | QMessageBox.No)
-        if msg.exec_() != QMessageBox.Yes:
+        msg.setStandardButtons(
+            QMessageBox.StandardButton.Yes |
+            QMessageBox.StandardButton.No
+        )
+
+        if msg.exec() != QMessageBox.StandardButton.Yes:
             return
 
         for path in selected_paths:

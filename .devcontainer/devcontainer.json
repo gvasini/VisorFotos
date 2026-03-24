@@ -20,7 +20,7 @@
     "type=bind,source=/home/usuario/Downloads,target=/home/devuser/Downloads",
     "type=bind,source=/home/usuario/Documents,target=/home/devuser/Documents",
     "type=bind,source=/home/usuario/Desktop,target=/home/devuser/Desktop",
-    "type=bind,source=/mnt/diskaux,target=/home/devuser/DiskAux"
+    // "type=bind,source=/mnt/diskaux,target=/home/devuser/DiskAux"
   ],
   "runArgs": [
     "--device=/dev/dri"

@@ -1,14 +1,16 @@
-# src/ui/toolbar.py (versión sin íconos para prueba visual)
+# src/ui/toolbar.py
 
-from PyQt5.QtWidgets import QAction, QToolBar
-from PyQt5.QtCore import Qt
+from PySide6.QtWidgets import QAction, QToolBar
+from PySide6.QtCore import Qt
 
 def create_toolbar(parent):
     print(">>> create_toolbar() llamado")
     toolbar = QToolBar("Barra principal")
     toolbar.setMovable(False)
 
-    toolbar.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
+    # PySide6: estilo correcto
+    toolbar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
+
     parent.addToolBar(toolbar)
 
     act_origen = QAction("Origen", parent)

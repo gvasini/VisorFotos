@@ -1,4 +1,4 @@
-from PyQt5.QtCore import Qt, QAbstractListModel, QModelIndex, QVariant
+from PySide6.QtCore import Qt, QAbstractListModel, QModelIndex
 
 class ThumbnailModel(QAbstractListModel):
     def __init__(self, paths):
@@ -11,23 +11,21 @@ class ThumbnailModel(QAbstractListModel):
 
     def data(self, index, role):
         if not index.isValid():
-            return QVariant()
+            return None
 
         path = self.paths[index.row()]
 
-        if role == Qt.DisplayRole:
+        if role == Qt.ItemDataRole.DisplayRole:
             return path
 
-        if role == Qt.DecorationRole:
-            if path in self.thumbs:
-                return self.thumbs[path]
-            return None
+        if role == Qt.ItemDataRole.DecorationRole:
+            return self.thumbs.get(path, None)
 
-        return QVariant()
+        return None
 
     def set_thumbnail(self, path, image):
         if path in self.paths:
             row = self.paths.index(path)
             self.thumbs[path] = image
             idx = self.index(row)
-            self.dataChanged.emit(idx, idx, [Qt.DecorationRole])
+            self.dataChanged.emit(idx, idx, [Qt.ItemDataRole.DecorationRole])

@@ -1,6 +1,4 @@
-# src/ui/dialogs.py
-
-from PyQt5.QtWidgets import QInputDialog
+from PySide6.QtWidgets import QInputDialog
 
 def pedir_fecha(parent):
     fecha_str, ok = QInputDialog.getText(

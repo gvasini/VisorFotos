@@ -1,12 +1,12 @@
 # src/core/thumbnails.py
 
 import os
-from PyQt5.QtCore import QThread, pyqtSignal
-from PyQt5.QtGui import QImage
+from PySide6.QtCore import QThread, Signal, Qt
+from PySide6.QtGui import QImage
 
 
 class ThumbnailWorker(QThread):
-    thumbnail_ready = pyqtSignal(str, QImage)
+    thumbnail_ready = Signal(str, QImage)
 
     def __init__(self, files, size=200):
         super().__init__()
@@ -36,8 +36,8 @@ class ThumbnailWorker(QThread):
                 img = img.scaled(
                     self.size,
                     self.size,
-                    aspectRatioMode=1,
-                    transformMode=1
+                    Qt.AspectRatioMode.KeepAspectRatio,
+                    Qt.TransformationMode.SmoothTransformation
                 )
             except Exception:
                 continue
